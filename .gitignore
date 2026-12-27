@@ -1,0 +1,25 @@
+# Python virtual environment
+venv/
+opencvEnv/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# macOS
+.DS_Store
+
+# Large media (keep videos out of the repo)
+*.mp4
+*.mov
+*.avi
+
+# YOLO output and partial downloads
+runs/
+*.part
+
+# Cached pipeline results and model weights
+cache/
+*.parquet
+*.pt
+*.onnx
