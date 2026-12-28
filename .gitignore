@@ -23,3 +23,6 @@ cache/
 *.parquet
 *.pt
 *.onnx
+
+# Datasets (large image folders)
+datasets/
