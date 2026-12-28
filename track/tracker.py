@@ -2,10 +2,11 @@ import pandas as pd
 import os 
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-df = pd.read_parquet(os.path.join(root, 'cache', 'detections.parquet'))
 
-for frame_idx, frame_df in df.groupby('frame'):
-    boxes = frame_df[['x1', 'y1', 'x2', 'y2']].values.tolist()
+iou_threshold = 0.3
+max_age = 30
+track_classes = ['Player', 'Ref']
+
 
 
 def iou(box_a, box_b):      # intesection over union
@@ -37,8 +38,88 @@ def iou(box_a, box_b):      # intesection over union
 
     return overlap_ratio
 
+def match_detections(tracks, detections):
+    candidates = []
+    for t_pos, track in enumerate(tracks):
+        for d_pos, detection in enumerate(detections):
+            if detection['class'] != track['class']:
+                continue
+            detection_box = detection['box']
+            track_box = track['box']
+            score = (iou(detection_box, track_box))
+            if score >= iou_threshold:
+                candidates.append((score, t_pos, d_pos))    # candidates
+
+    candidates.sort(reverse=True)
+
+    used_tracks = set()
+    used_dets = set()
+    matches = []
+
+    for score, t_pos, d_pos in candidates:
+        if t_pos not in used_tracks and d_pos not in used_dets:
+            matches.append((t_pos, d_pos))
+            used_tracks.add(t_pos)
+            used_dets.add(d_pos)
+    
+    unmatched_tracks = set(range(len(tracks))) - used_tracks
+    unmatched_dets = set(range(len(detections))) - used_dets
+    
+    return matches, unmatched_tracks, unmatched_dets
+
+
+def test_matching():
+    tracks = [
+    {'id': 0, 'class': 'Player', 'box': (0, 0, 10, 10),   'last_seen': 0},
+    {'id': 1, 'class': 'Player', 'box': (50, 50, 60, 60), 'last_seen': 0},
+]
+    detections = [
+        {'class': 'Player', 'box': (51, 50, 61, 60)},     # should match track 1
+        {'class': 'Player', 'box': (1, 0, 11, 10)},       # should match track 0
+        {'class': 'Player', 'box': (200, 200, 210, 210)}, # far away: unmatched
+    ]
+    print(match_detections(tracks, detections))
+
+def main():
+    df = pd.read_parquet(os.path.join(root, 'cache', 'detections.parquet'))
+    df = df[df['class'].isin(track_classes)]
+    tracks = []
+    next_id = 0
+    rows = []
+
+    for frame_idx, frame_df in df.groupby('frame'):
+        classes = frame_df['class'].tolist()
+        boxes = frame_df[['x1', 'y1', 'x2', 'y2']].values.tolist()
+        detections = [{'class': c, 'box': b} for c, b in zip(classes, boxes)]
+
+        matches, unmatched_tracks, unmatched_dets = match_detections(tracks, detections)
+
+        for t_pos, d_pos in matches:
+            tracks[t_pos]['box'] = detections[d_pos]['box']
+            tracks[t_pos]['last_seen'] = frame_idx
+        
+        for det in unmatched_dets:
+            tracks.append({'id': next_id, 'class': detections[det]['class'], 'box': detections[det]['box'], 'last_seen': frame_idx}) 
+            next_id += 1
+
+        
+        tracks = [t for t in tracks if frame_idx - t['last_seen'] <= max_age]
+
+        for track in tracks:
+            if track['last_seen'] == frame_idx:
+                x1, y1, x2, y2 = track['box']
+                rows.append({'frame': frame_idx, 'id': track['id'], 'class': track['class'], 'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2})
+    
+        if frame_idx % 500 == 0:
+            print(f'frame {frame_idx}: {len(tracks)} tracks')
+
+    tracks_df = pd.DataFrame(rows)
+    tracks_df.to_parquet(os.path.join(root, 'cache', 'tracks.parquet'))
+
+    frames_per_id = tracks_df.groupby('id').size()
+    print(f'total IDs: {next_id}')
+    print(f'stable IDs: {(frames_per_id > 60).sum()}')
+
 if __name__ == '__main__':
-    print(iou((0, 0, 10, 10), (0, 0, 10, 10)))      # expected 1.0    same box
-    print(iou((0, 0, 10, 10), (20, 0, 30, 10)))     # expected 0.0    side by side, not touching
-    print(iou((0, 0, 10, 10), (5, 0, 15, 10)))      # expected 0.333  half overlap
-    print(iou((0, 0, 10, 10), (20, 20, 30, 30)))    # expected 0.0    apart diagonally
+    # test_matching()
+    main()
