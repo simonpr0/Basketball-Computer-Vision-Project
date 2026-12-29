@@ -29,4 +29,7 @@ python -m pip install -r requirements.txt
 Videos and model weights are not committed. Put a game clip in the project folder as `basketball_game.mp4`.
 
 Problems encountered:
+
 After training the YOLO model, it would detect two or more basketballs in a single frame for around half of all frames. Obviously there can't be more than one ball in play, so a lot of cleaning needs to be done to ensure accurate detection of the game ball.
+
+The model is bad at keeping player identification when they overlap. The assigned player ids switch and get lost when the players are jumbled together.
