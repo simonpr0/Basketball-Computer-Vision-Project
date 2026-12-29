@@ -1,5 +1,6 @@
 import pandas as pd
 import os 
+import numpy as np
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -10,6 +11,7 @@ track_classes = ['Player', 'Ref']
 high_conf = 0.6
 new_track_conf = 0.7
 
+color_weight = 0.01
 
 def iou(box_a, box_b):      # intesection over union
     # each box is (x1, y1, x2, y2)
@@ -50,6 +52,8 @@ def match_detections(tracks, detections):
             track_box = track['pred']
             score = (iou(detection_box, track_box))
             if score >= iou_threshold:
+                distance = np.linalg.norm(detection['color'] - track['color'])
+                score = score - color_weight * distance
                 candidates.append((score, t_pos, d_pos))    # candidates
 
     candidates.sort(reverse=True)
@@ -73,7 +77,7 @@ def center_box(box):        # helper function for finding center of a box
     x1, y1, x2, y2 = box
     return ((x1 + x2) / 2, (y1 + y2) / 2)
 
-def update_track(track, box, frame_idx):
+def update_track(track, box, frame_idx, color):
     old_cx, old_cy = center_box(track['box'])       # use helper for old box
     new_cx, new_cy = center_box(box)                # for new box
 
@@ -90,6 +94,7 @@ def update_track(track, box, frame_idx):
     track['box'] = box
     track['last_seen'] = frame_idx
 
+    track['color'] = 0.95 * track['color'] + 0.05 * color
 
 def test_matching():
     tracks = [
@@ -104,16 +109,21 @@ def test_matching():
     print(match_detections(tracks, detections))
 
 def main():
-    df = pd.read_parquet(os.path.join(root, 'cache', 'detections.parquet'))
+    df = pd.read_parquet(os.path.join(root, 'cache', 'detections_color.parquet'))
     df = df[df['class'].isin(track_classes)]
     tracks = []
     next_id = 0
     rows = []
 
     for frame_idx, frame_df in df.groupby('frame'):
-        classes = frame_df['class'].tolist()
-        boxes = frame_df[['x1', 'y1', 'x2', 'y2']].values.tolist()
-        detections = [{'class': c, 'box': b, 'conf': x} for c, b, x in zip(classes, boxes, frame_df['conf'].tolist())]      # combine detections into list of dicts
+        classes = frame_df['class'].tolist()            # get class
+        boxes = frame_df[['x1', 'y1', 'x2', 'y2']].values.tolist()  # get box
+        k = frame_df[['L', 'A', 'B']].values.tolist()       # get colors
+
+        detections = [{'class': c, 'box': b, 'conf': conf, 'color': np.array(color)} 
+                      for c, b, conf, color in 
+                      zip(classes, boxes, frame_df['conf'].tolist(), k)]      # combine detections into list of dicts
+        
         high_detections = [d for d in detections if d['conf'] >= high_conf]
         low_detections = [d for d in detections if d['conf'] < high_conf]
 
@@ -130,16 +140,17 @@ def main():
         matches_low, _, _ = match_detections(leftover, low_detections)      # match to low confidence detections
 
         for t_pos, d_pos in matches:                                # round 1 matches
-            update_track(tracks[t_pos], high_detections[d_pos]['box'], frame_idx)
+            update_track(tracks[t_pos], high_detections[d_pos]['box'], frame_idx, high_detections[d_pos]['color'])
         
         for t_pos, d_pos in matches_low:
-            update_track(leftover[t_pos], low_detections[d_pos]['box'], frame_idx)
+            update_track(leftover[t_pos], low_detections[d_pos]['box'], frame_idx, low_detections[d_pos]['color'])
         
         for det in unmatched_dets:
             if high_detections[det]['conf'] < new_track_conf:
                 continue
             tracks.append({'id': next_id, 'class': high_detections[det]['class'], 'box': high_detections[det]['box'], 
-                           'last_seen': frame_idx, 'velocity': (0, 0), 'pred': high_detections[det]['box']}) 
+                           'last_seen': frame_idx, 'velocity': (0, 0), 'pred': high_detections[det]['box'], 
+                           'color': high_detections[det]['color']}) 
             next_id += 1
 
         
