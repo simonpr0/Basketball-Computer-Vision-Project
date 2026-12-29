@@ -159,7 +159,12 @@ def main():
         for track in tracks:
             if track['last_seen'] == frame_idx:
                 x1, y1, x2, y2 = track['box']
-                rows.append({'frame': frame_idx, 'id': track['id'], 'class': track['class'], 'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2})
+                L, A, B = track['color']
+                rows.append({
+                    'frame': frame_idx, 'id': track['id'], 'class': track['class'],
+                              'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2,
+                                'L': L, 'A': A, 'B': B
+                                })
     
         if frame_idx % 500 == 0:
             print(f'frame {frame_idx}: {len(tracks)} tracks')

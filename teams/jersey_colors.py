@@ -33,7 +33,7 @@ while cap.isOpened():
             left = int(x1 + 0.25 * width)
             right = int(x1 + 0.75 * width)
             top = int(y1 + 0.2 * height)
-            bottom = int(y1 + 0.5 * height)
+            bottom = int(y1 + 0.55 * height)
 
             crop = frame[top:bottom, left:right]
             
