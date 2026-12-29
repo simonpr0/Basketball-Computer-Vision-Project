@@ -47,7 +47,7 @@ def match_detections(tracks, detections):
             if detection['class'] != track['class']:
                 continue
             detection_box = detection['box']
-            track_box = track['box']
+            track_box = track['pred']
             score = (iou(detection_box, track_box))
             if score >= iou_threshold:
                 candidates.append((score, t_pos, d_pos))    # candidates
@@ -68,6 +68,27 @@ def match_detections(tracks, detections):
     unmatched_dets = set(range(len(detections))) - used_dets
     
     return matches, unmatched_tracks, unmatched_dets
+
+def center_box(box):        # helper function for finding center of a box
+    x1, y1, x2, y2 = box
+    return ((x1 + x2) / 2, (y1 + y2) / 2)
+
+def update_track(track, box, frame_idx):
+    old_cx, old_cy = center_box(track['box'])       # use helper for old box
+    new_cx, new_cy = center_box(box)                # for new box
+
+    gap  = frame_idx - track['last_seen']       # number of frames that has passed
+
+    old_vx, old_vy = track['velocity']      # unpack old velocities
+    new_vx = (new_cx - old_cx) / gap        # speed of x
+    new_vy = (new_cy - old_cy) / gap        # speed of y
+
+    vx = 0.8 * old_vx + 0.2 * new_vx    # blended velocity
+    vy = 0.8 * old_vy + 0.2 * new_vy
+
+    track['velocity'] = (vx, vy)
+    track['box'] = box
+    track['last_seen'] = frame_idx
 
 
 def test_matching():
@@ -96,22 +117,29 @@ def main():
         high_detections = [d for d in detections if d['conf'] >= high_conf]
         low_detections = [d for d in detections if d['conf'] < high_conf]
 
+        for track in tracks:
+            gap = frame_idx - track['last_seen']
+
+            vx, vy = track['velocity']
+            x1, y1, x2, y2 = track['box']
+            track['pred'] = (x1 + vx * gap, y1 + vy * gap, x2 + vx * gap, y2 + vy * gap)
+
+
         matches, unmatched_tracks, unmatched_dets = match_detections(tracks, high_detections)   # match to high confidence detections
         leftover = [tracks[i] for  i in unmatched_tracks]               # get leftover frames
         matches_low, _, _ = match_detections(leftover, low_detections)      # match to low confidence detections
 
         for t_pos, d_pos in matches:                                # round 1 matches
-            tracks[t_pos]['box'] = high_detections[d_pos]['box']
-            tracks[t_pos]['last_seen'] = frame_idx
+            update_track(tracks[t_pos], high_detections[d_pos]['box'], frame_idx)
         
         for t_pos, d_pos in matches_low:
-            leftover[t_pos]['box'] = low_detections[d_pos]['box']
-            leftover[t_pos]['last_seen'] = frame_idx
+            update_track(leftover[t_pos], low_detections[d_pos]['box'], frame_idx)
         
         for det in unmatched_dets:
             if high_detections[det]['conf'] < new_track_conf:
                 continue
-            tracks.append({'id': next_id, 'class': high_detections[det]['class'], 'box': high_detections[det]['box'], 'last_seen': frame_idx}) 
+            tracks.append({'id': next_id, 'class': high_detections[det]['class'], 'box': high_detections[det]['box'], 
+                           'last_seen': frame_idx, 'velocity': (0, 0), 'pred': high_detections[det]['box']}) 
             next_id += 1
 
         
