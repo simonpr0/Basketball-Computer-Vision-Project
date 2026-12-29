@@ -7,6 +7,8 @@ iou_threshold = 0.3
 max_age = 30
 track_classes = ['Player', 'Ref']
 
+high_conf = 0.6
+new_track_conf = 0.7
 
 
 def iou(box_a, box_b):      # intesection over union
@@ -90,16 +92,26 @@ def main():
     for frame_idx, frame_df in df.groupby('frame'):
         classes = frame_df['class'].tolist()
         boxes = frame_df[['x1', 'y1', 'x2', 'y2']].values.tolist()
-        detections = [{'class': c, 'box': b} for c, b in zip(classes, boxes)]
+        detections = [{'class': c, 'box': b, 'conf': x} for c, b, x in zip(classes, boxes, frame_df['conf'].tolist())]      # combine detections into list of dicts
+        high_detections = [d for d in detections if d['conf'] >= high_conf]
+        low_detections = [d for d in detections if d['conf'] < high_conf]
 
-        matches, unmatched_tracks, unmatched_dets = match_detections(tracks, detections)
+        matches, unmatched_tracks, unmatched_dets = match_detections(tracks, high_detections)   # match to high confidence detections
+        leftover = [tracks[i] for  i in unmatched_tracks]               # get leftover frames
+        matches_low, _, _ = match_detections(leftover, low_detections)      # match to low confidence detections
 
-        for t_pos, d_pos in matches:
-            tracks[t_pos]['box'] = detections[d_pos]['box']
+        for t_pos, d_pos in matches:                                # round 1 matches
+            tracks[t_pos]['box'] = high_detections[d_pos]['box']
             tracks[t_pos]['last_seen'] = frame_idx
         
+        for t_pos, d_pos in matches_low:
+            leftover[t_pos]['box'] = low_detections[d_pos]['box']
+            leftover[t_pos]['last_seen'] = frame_idx
+        
         for det in unmatched_dets:
-            tracks.append({'id': next_id, 'class': detections[det]['class'], 'box': detections[det]['box'], 'last_seen': frame_idx}) 
+            if high_detections[det]['conf'] < new_track_conf:
+                continue
+            tracks.append({'id': next_id, 'class': high_detections[det]['class'], 'box': high_detections[det]['box'], 'last_seen': frame_idx}) 
             next_id += 1
 
         
